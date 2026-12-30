@@ -38,9 +38,9 @@ The 900, 1200, 1300, 1400 and 1500 mm DC models that use the SKYAPPCM or FLINKPI
 > Never connect the USB-C port while the module is plugged into the fan, and never put the USB-A plug into a computer or charger. That plug is wired for the fan's socket, not for normal USB. To flash the module, take it out of the fan and use USB-C.
 
 ## Pairing
-1. Turn on permit join in Zigbee2MQTT.
+1. Turn on permit join in Zigbee2MQTT, or add a device in ZHA.
 2. Turn the fan's power off at the switchboard. Unplug the factory module from the fan controller, plug this one in and turn the power back on. A new module looks for an open network every 30 seconds until it finds one.
-3. Add the [Zigbee2MQTT converter](integrations/) if you want all five speeds and direction on one fan card.
+3. If you want all five speeds on the fan card, add the [Zigbee2MQTT converter or the ZHA quirk](integrations/).
 4. Set Fan Model to your fan's size. The power estimate uses it.
 
 It shows up as manufacturer `Lagom Control`, model `LC-CF-ZB1`.
@@ -72,7 +72,7 @@ We're adding this module to Zigbee2MQTT's own update list. Once it's in, new ver
 The module checks the whole image before it switches over. If the new firmware can't stay up and on the network for a minute, it goes back to the old version the next time it restarts.
 
 ## Tested with
-Zigbee2MQTT 2.14, with and without the converter. We haven't tried it on ZHA. If you do, open an issue and let us know how it went.
+Zigbee2MQTT 2.14, with and without the converter. We haven't paired one with ZHA yet. There's a [ZHA quirk](integrations/) for it, tested only with a simulated module so far. If you try it, open an issue and let us know how it went.
 
 ## Technical details
 
