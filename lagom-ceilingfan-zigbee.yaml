@@ -1,0 +1,202 @@
+# Lagom Control ceiling fan module, Zigbee edition (ESP32-C6)
+# Tuya MCU in the fan <-> Zigbee fan + colour temperature light.
+#
+# Generic image: nothing per-site in here. Flash it, plug it into the fan, put ZHA / Z2M into "permit join" and it
+# pairs itself (it searches every 30 s until it finds an open network). To re-pair, hold BOOT for 5 s: it leaves the
+# network, wipes Zigbee state, reboots and starts searching again.
+
+substitutions:
+  name: lagom-ceilingfan      # also the app name the OTA check compares: never change it
+  friendly_name: Ceiling Fan
+  # Carrier rev B: TX pad = D+, RX pad = D-. These are the ESP32-C6's UART0 pins, so logs must stay on USB.
+  fan_tx_pin: GPIO16
+  fan_rx_pin: GPIO17
+  boot_button_pin: GPIO9
+  led_pin: GPIO15
+  version: "1.0.2"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  project:
+    name: lagomcontrol.ceilingfan_zigbee
+    version: ${version}
+  min_version: 2026.11.0
+
+esp32:
+  variant: esp32c6
+  board: esp32-c6-devkitm-1
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [zigbee, zigbee_ota, zigbee_ceiling_fan, tuya]
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+  logs:
+    zigbee: DEBUG
+    zigbee.attribute: INFO
+    number: INFO
+    switch: INFO
+    sensor: INFO
+
+# The fan's state is saved when it changes. The default of 1 min would lose a change made just before a power cut.
+preferences:
+  flash_write_interval: 10s
+
+uart:
+  id: fan_uart
+  tx_pin: ${fan_tx_pin}
+  rx_pin: ${fan_rx_pin}
+  baud_rate: 9600
+
+tuya:
+  id: tuyamcu
+  uart_id: fan_uart
+
+zigbee:
+  id: zb
+  router: true            # mains powered, so extend the mesh
+  manufacturer: "Lagom Control"
+  model: "LC-CF-ZB1"
+  version: 1
+  on_join:
+    then:
+      - logger.log: "Zigbee: joined network"
+
+# Updates over Zigbee. Z2M / ZHA match images on manufacturer code + image type (tools/make_ota.py reads them here).
+# 0x131B is Espressif's code (Lagom has none), 0x4C46 is our image type for this product (the heat pump is 0x4C48).
+# Never change either: modules in the field would stop matching new images.
+zigbee_ota:
+  manufacturer_code: 0x131B
+  image_type: 0x4C46
+  version: ${version}
+
+# Zigbee endpoints are pinned: the Z2M converter refers to them by number.
+# 1 = fan (On/Off + Fan Control), 2 = light. The rest are the numbers, switch and sensors below.
+zigbee_ceiling_fan:
+  id: ceiling_fan
+  fan_endpoint: 1
+  light_endpoint: 2
+  speed_number: speed_num
+  mode_number: mode_num
+  timer_number: timer_num
+  reverse_switch: reverse_sw
+  fan_power_sensor: fan_power
+  light_power_sensor: light_power
+
+number:
+  # All five speeds (the ZCL fan modes only have low / medium / high). 0 = off.
+  - platform: template
+    name: Fan Speed
+    id: speed_num
+    endpoint: 3
+    min_value: 0
+    max_value: 5
+    step: 1
+    set_action:
+      - lambda: 'id(ceiling_fan).set_speed(x);'
+
+  # 0 normal, 1 eco, 2 sleep
+  - platform: template
+    name: Fan Preset
+    id: mode_num
+    endpoint: 7
+    min_value: 0
+    max_value: 2
+    step: 1
+    set_action:
+      - lambda: 'id(ceiling_fan).set_mode(x);'
+
+  # Hours until the fan turns off, 0 = no timer
+  - platform: template
+    name: Off Timer
+    id: timer_num
+    endpoint: 8
+    min_value: 0
+    max_value: 12
+    step: 1
+    set_action:
+      - lambda: 'id(ceiling_fan).set_timer(x);'
+
+  # Only for the power estimate. 0 = 903, 1 = 1203, 2 = 1204, 3 = 1303, 4 = 1404, 5 = 1503
+  - platform: template
+    name: Fan Model
+    id: model_num
+    endpoint: 9
+    min_value: 0
+    max_value: 5
+    step: 1
+    optimistic: true
+    restore_value: true
+    initial_value: 1
+    on_value:
+      - lambda: 'id(ceiling_fan).set_model(x);'
+
+switch:
+  - platform: template
+    name: Reverse Direction
+    id: reverse_sw
+    endpoint: 4
+    restore_mode: DISABLED   # the default sends "off" to the fan at every boot
+    turn_on_action:
+      - lambda: 'id(ceiling_fan).set_reverse(true);'
+    turn_off_action:
+      - lambda: 'id(ceiling_fan).set_reverse(false);'
+
+sensor:
+  # Estimates from the data sheets, not measured
+  - platform: template
+    name: Fan Power
+    id: fan_power
+    endpoint: 5
+    unit_of_measurement: W
+    device_class: power
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: Light Power
+    id: light_power
+    endpoint: 6
+    unit_of_measurement: W
+    device_class: power
+    accuracy_decimals: 0
+    update_interval: never
+
+binary_sensor:
+  - platform: gpio
+    id: boot_btn
+    internal: true
+    pin:
+      number: ${boot_button_pin}
+      inverted: true
+      mode: INPUT_PULLUP
+      ignore_strapping_warning: true
+    on_multi_click:
+      - timing:
+          - ON for at least 5s
+        then:
+          - logger.log: "BOOT held 5s: Zigbee factory reset"
+          - zigbee.factory_reset: zb
+
+# Status LED: blinks until the module is on a network
+output:
+  - platform: gpio
+    id: led
+    pin:
+      number: ${led_pin}
+      ignore_strapping_warning: true
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          static bool on = false;
+          on = !on && !id(zb).is_joined();
+          id(led).set_state(on);
